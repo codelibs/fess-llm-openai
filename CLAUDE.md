@@ -29,7 +29,7 @@ cd /path/to/fess-parent && mvn install -Dgpg.skip=true
 - **`OpenAiLlmClient`** (`src/main/java/.../openai/OpenAiLlmClient.java`) - Extends `AbstractLlmClient` from fess core. Handles:
   - Synchronous and streaming (SSE) chat completions via `/v1/chat/completions`
   - Availability checking via `/v1/models`
-  - Model-aware parameter handling: reasoning models (o1/o3/o4/gpt-5) use `max_completion_tokens` instead of `max_tokens`, don't support `temperature`, and accept `reasoning_effort`. Every one of those decisions can be forced with an `auto`/`true`/`false` property - see [Reasoning models](#reasoning-models)
+  - Model-aware parameter handling: reasoning models (o1/o3/o4/gpt-5/gpt-6) use `max_completion_tokens` instead of `max_tokens`, don't support `temperature`, and accept `reasoning_effort`. Every one of those decisions can be forced with an `auto`/`true`/`false` property - see [Reasoning models](#reasoning-models)
   - Per-prompt-type default parameters (temperature, max_tokens) via `applyDefaultParams()`
   - Configuration read from `fess_config.properties` via `ComponentUtil.getFessConfig()` with prefix `rag.llm.openai`
 
@@ -114,8 +114,8 @@ older proxies, custom vLLM deployments) that reject this field.
 
 ### Reasoning models
 
-Reasoning models (`o1*`, `o3*`, `o4*`, `gpt-5*`) are the supported set; `gpt-5-nano` is
-what the plugin is exercised against. `isReasoningModel()` is the default predicate for the
+Reasoning models (`o1*`, `o3*`, `o4*`, `gpt-5*`, `gpt-6*`) are the supported set; the default
+model is `gpt-6-luna` (`gpt-5-mini`, the previous default, is shut down on 2026-12-11). `isReasoningModel()` is the default predicate for the
 family - `useMaxCompletionTokens()`, `supportsTemperature()`, `supportsSamplingParams()` and
 `supportsReasoningEffort()` all derive from it when their own key is on `auto`, so the five
 cannot drift apart by accident. It gates `max_completion_tokens` (in place of `max_tokens`),

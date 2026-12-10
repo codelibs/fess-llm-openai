@@ -3,7 +3,7 @@ OpenAI LLM Plugin for Fess
 
 ## Overview
 
-This plugin provides OpenAI integration for Fess's RAG (Retrieval-Augmented Generation) features. It enables Fess to use OpenAI's reasoning models (GPT-5 and the o1/o3/o4 series) for AI-powered search capabilities including intent detection, answer generation, document summarization, and FAQ handling.
+This plugin provides OpenAI integration for Fess's RAG (Retrieval-Augmented Generation) features. It enables Fess to use OpenAI's reasoning models (GPT-6, GPT-5 and the o1/o3/o4 series) for AI-powered search capabilities including intent detection, answer generation, document summarization, and FAQ handling.
 
 It also drives any model served behind an OpenAI-compatible Chat Completions API - LiteLLM, vLLM, RamaLama, Ollama's OpenAI shim, Azure OpenAI - because every decision the client makes from the model name can be overridden explicitly. See [OpenAI-compatible endpoints](#openai-compatible-endpoints).
 
@@ -39,7 +39,7 @@ table below, it is not read from `fess_config.properties`. The rest of the RAG c
 | `rag.chat.enabled` | `false` | Enable RAG chat feature |
 | `rag.llm.openai.api.key` | - | OpenAI API key (required; set any non-empty value for a keyless local endpoint, see [OpenAI-compatible endpoints](#openai-compatible-endpoints)) |
 | `rag.llm.openai.api.url` | `https://api.openai.com/v1` | OpenAI API endpoint URL |
-| `rag.llm.openai.model` | `gpt-5-mini` | Model name (e.g., `gpt-5-nano`, `gpt-5`, `o3-mini`). See [Model Support](#model-support). |
+| `rag.llm.openai.model` | `gpt-6-luna` | Model name (e.g., `gpt-6.1-terra`, `gpt-6.2-sol`). See [Model Support](#model-support). |
 | `rag.llm.openai.timeout` | `120000` | HTTP request timeout in milliseconds |
 | `rag.llm.openai.availability.check.interval` | `60` | Interval (seconds) for checking API availability |
 | `rag.llm.openai.retry.max` | `10` | Maximum HTTP attempts (initial call plus retries) for a retryable status |
@@ -47,7 +47,7 @@ table below, it is not read from `fess_config.properties`. The rest of the RAG c
 | `rag.llm.openai.max.concurrent.requests` | `5` | Maximum chat requests in flight to the API at once; further requests wait for a permit |
 | `rag.llm.openai.concurrency.wait.timeout` | `30000` | Milliseconds a request waits for a concurrency permit before failing with `Too many concurrent requests` |
 | `rag.llm.openai.stream.include.usage` | `true` | Request `stream_options.include_usage` on streaming calls. Set `false` for backends that reject the field. |
-| `rag.llm.openai.reasoning.model.enabled` | `auto` | Whether the model is a reasoning model. `auto` infers it from the model name (`gpt-5*`, `o1*`, `o3*`, `o4*`); `true` / `false` force it. See [Model Support](#model-support). |
+| `rag.llm.openai.reasoning.model.enabled` | `auto` | Whether the model is a reasoning model. `auto` infers it from the model name (`gpt-6*`, `gpt-5*`, `o1*`, `o3*`, `o4*`); `true` / `false` force it. See [Model Support](#model-support). |
 | `rag.llm.openai.temperature.enabled` | `auto` | Whether to send `temperature`. `auto` follows `reasoning.model.enabled` inverted; `true` / `false` force it. |
 | `rag.llm.openai.sampling.params.enabled` | `auto` | Whether to send `top_p`, `frequency_penalty` and `presence_penalty`. `auto` follows `reasoning.model.enabled` inverted; `true` / `false` force it. |
 | `rag.llm.openai.max.completion.tokens.enabled` | `auto` | Whether to send the token limit as `max_completion_tokens` instead of `max_tokens`. `auto` follows `reasoning.model.enabled`; `true` / `false` force it. |
@@ -160,9 +160,10 @@ well below that.
 
 ### Model Support
 
-The supported models are the reasoning families - `gpt-5*` and `o1*` / `o3*` / `o4*`.
-`gpt-5-nano` is the cheapest of them and the one this plugin is exercised against;
-`gpt-5-mini` is the default.
+The supported models are the reasoning families - `gpt-6*`, `gpt-5*` and `o1*` / `o3*` / `o4*`.
+`gpt-6-luna` is OpenAI's most efficient model for focused, high-volume tasks and the default;
+`gpt-6.1-terra` is a more capable, higher-priced alternative. OpenAI shuts down the `gpt-5`,
+`gpt-5-mini` and `gpt-5-nano` models on 2026-12-11.
 
 Any other model name still works if you configure it - `gpt-4o`, an Azure deployment name, or an
 OpenAI-compatible gateway all take the second column below. They are simply not part of what this
@@ -170,7 +171,7 @@ plugin is tested against.
 
 By default the plugin adapts the request to the model by matching the model name:
 
-| | Reasoning models (`gpt-5*`, `o1*`, `o3*`, `o4*`) | Any other model name | Override |
+| | Reasoning models (`gpt-6*`, `gpt-5*`, `o1*`, `o3*`, `o4*`) | Any other model name | Override |
 |---|---|---|---|
 | Token limit parameter | `max_completion_tokens` | `max_tokens` | `rag.llm.openai.max.completion.tokens.enabled` |
 | `temperature` | Not sent - the API rejects any non-default value | Sent | `rag.llm.openai.temperature.enabled` |
@@ -200,7 +201,7 @@ omits the parameter, rather than sending it and failing the whole chat with
 `400 Unsupported parameter`:
 
 ```
-WARN [LLM:OPENAI] top_p is not supported by model gpt-5-mini and was not sent.
+WARN [LLM:OPENAI] top_p is not supported by model gpt-6-luna and was not sent.
      Remove the rag.llm.openai.<promptType>.top.p setting for this model.
 ```
 
@@ -265,7 +266,7 @@ Notes for these deployments:
 - **Relevance Evaluation** - Identifies the most relevant documents for answer generation
 - **Streaming Support** - Real-time response streaming via Server-Sent Events (SSE)
 - **Availability Checking** - Validates API availability at configurable intervals
-- **Reasoning Model Support** - Adaptive parameter handling for gpt-5 and o1/o3/o4 reasoning models, with per-capability overrides for models served through OpenAI-compatible APIs
+- **Reasoning Model Support** - Adaptive parameter handling for gpt-6, gpt-5 and o1/o3/o4 reasoning models, with per-capability overrides for models served through OpenAI-compatible APIs
 
 ## OpenAI API Endpoints Used
 
