@@ -930,7 +930,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
 
     /**
      * Determines whether the given model supports the "temperature" parameter.
-     * Reasoning models (o1, o3, o4, gpt-5 series) do not support custom temperature values.
+     * Reasoning models (o1, o3, o4, gpt-5, gpt-6 series) do not support custom temperature values.
      * Only the default value (1) is accepted by these models.
      *
      * <p>Override with {@code rag.llm.openai.temperature.enabled}; a non-OpenAI reasoning model
@@ -960,7 +960,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
 
     /**
      * Determines whether the given model is a reasoning model that uses internal
-     * reasoning tokens (e.g., o1, o3, o4, gpt-5 series).
+     * reasoning tokens (e.g., o1, o3, o4, gpt-5, gpt-6 series).
      *
      * <p>Defaults to {@link #isReasoningModelName(String)}, a prefix match on OpenAI's model
      * names, which says nothing about a model served through an OpenAI-compatible API - a LiteLLM
@@ -990,7 +990,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
         if (model.startsWith("o1") || model.startsWith("o3") || model.startsWith("o4")) {
             return true;
         }
-        return model.startsWith("gpt-5");
+        return model.startsWith("gpt-5") || model.startsWith("gpt-6");
     }
 
     /**
@@ -1102,7 +1102,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
 
     @Override
     protected String getModel() {
-        return ComponentUtil.getFessConfig().getOrDefault("rag.llm.openai.model", "gpt-5-mini");
+        return ComponentUtil.getFessConfig().getOrDefault("rag.llm.openai.model", "gpt-6-luna");
     }
 
     @Override

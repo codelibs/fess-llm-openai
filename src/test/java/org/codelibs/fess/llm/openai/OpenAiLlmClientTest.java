@@ -256,7 +256,8 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
         // useMaxCompletionTokens and supportsTemperature delegate to isReasoningModel so the
         // three cannot drift apart. This also pins the blank-model defaults, which differ:
         // a blank name is treated as non-reasoning, hence max_tokens and temperature allowed.
-        for (final String model : new String[] { "gpt-5", "gpt-5-nano", "o1-preview", "o3-mini", "o4-mini" }) {
+        for (final String model : new String[] { "gpt-5", "gpt-5-nano", "gpt-6-luna", "gpt-6.1-terra", "o1-preview", "o3-mini",
+                "o4-mini" }) {
             assertTrue(model + " must be a reasoning model", client.isReasoningModel(model));
             assertTrue(model + " must use max_completion_tokens", client.useMaxCompletionTokens(model));
             assertFalse(model + " must not accept temperature", client.supportsTemperature(model));
@@ -381,7 +382,7 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
         // the override that can replace it; called directly here, not through isReasoningModel,
         // so no capability property can mask a change to the rule itself.
         for (final String model : new String[] { "o1", "o1-preview", "o1-mini", "o3", "o3-mini", "o4-mini", "gpt-5", "gpt-5-nano",
-                "gpt-5-mini" }) {
+                "gpt-5-mini", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol" }) {
             assertTrue("'" + model + "' must match the OpenAI reasoning-family prefix rule", OpenAiLlmClient.isReasoningModelName(model));
         }
         for (final String model : new String[] { "gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo", "my-azure-deployment", "qwen3-32b", "",

@@ -119,6 +119,15 @@ public class OpenAiLlmClientCapabilityConfigTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_getModel_defaultIsGpt6Luna() {
+        // The previous default, gpt-5-mini, is shut down by OpenAI on 2026-12-11. The new default
+        // must be classified as a reasoning model, or temperature/max_tokens would be sent to it.
+        final OpenAiLlmClient client = new OpenAiLlmClient();
+        assertEquals("gpt-6-luna", client.getModel());
+        assertTrue(client.isReasoningModel(client.getModel()));
+    }
+
+    @Test
     public void test_reasoningEnabled_unsetLeavesNameInference() {
         final OpenAiLlmClient client = new OpenAiLlmClient();
         assertNull(client.getCapabilityOverride("reasoning.model.enabled"));
