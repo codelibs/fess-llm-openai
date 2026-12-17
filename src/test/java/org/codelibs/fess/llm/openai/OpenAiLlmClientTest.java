@@ -3166,6 +3166,30 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_applyPromptTypeParams_searchsummaryBuildsTheSameRequestAsSummary() {
+        // "searchsummary" is the prompt type of Fess core's AI summary (POST /api/v2/search/summary).
+        for (final String model : new String[] { "gpt-4o", "gpt-5-mini" }) {
+            client.setTestModel(model);
+            final LlmChatRequest summary = new LlmChatRequest().addUserMessage("Hello");
+            client.applyPromptTypeParams(summary, "summary");
+            final LlmChatRequest searchSummary = new LlmChatRequest().addUserMessage("Hello");
+            client.applyPromptTypeParams(searchSummary, "searchsummary");
+            assertNull(searchSummary.getExtraParam("reasoning_effort"));
+            assertEquals(client.buildRequestBody(summary, true), client.buildRequestBody(searchSummary, true));
+        }
+    }
+
+    @Test
+    public void test_applyDefaultParams_reasoningModel_searchsummary() {
+        client.setTestModel("gpt-5-mini");
+        final LlmChatRequest request = new LlmChatRequest();
+        client.applyDefaultParams(request, "searchsummary");
+        // Default 2048 * 4 = 8192
+        assertEquals(Integer.valueOf(8192), request.getMaxTokens());
+        assertNull(request.getExtraParam("reasoning_effort"));
+    }
+
+    @Test
     public void test_applyDefaultParams_unknownType() {
         final LlmChatRequest request = new LlmChatRequest();
         client.applyDefaultParams(request, "unknown");

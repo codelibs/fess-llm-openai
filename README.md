@@ -87,6 +87,9 @@ are suppressed for them by default - every capability is independently overridab
 | `rag.llm.openai.<promptType>.presence.penalty` | `presence_penalty` (`-2.0`-`2.0`) |
 | `rag.llm.openai.<promptType>.thinking.budget` | **Read but ignored by this plugin.** Fess core parses it as an integer for every LLM plugin, but OpenAI's Chat Completions API has no thinking-budget field and this client never sends one. Setting it changes nothing; setting it to a non-integer value fails the request while core parses it. Use `<promptType>.max.tokens` together with `<promptType>.reasoning.effort` to control reasoning spend instead. |
 
+The AI summary (`POST /api/v2/search/summary`) uses the prompt type `searchsummary`
+(`rag.llm.openai.searchsummary.*`); `summary` is the chat's document summarization.
+
 There is no prompt-type-less form of these keys: `rag.llm.openai.reasoning.effort` (without a
 `<promptType>` segment) is read by nothing and is silently ignored. It is also not an abbreviation
 of `rag.llm.openai.reasoning.effort.enabled`, which is the `auto`/`true`/`false` capability
