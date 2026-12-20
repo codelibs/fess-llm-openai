@@ -103,7 +103,7 @@ the same chunk twice.
 
 **Worst-case retry budget:** at default settings (3 attempts, 2 s base, 60 s per-sleep
 cap) the sum of backoff sleeps of one model call is `2 + 4 = 6 s` across the 2 retries
-before the 3rd attempt (at most `7.2 s` with the +20% jitter). With every attempt receiving
+before the 3rd attempt (at most `6.8 s`: the jitter is up to ±0.4 s per sleep, 20% of the base delay). With every attempt receiving
 a `Retry-After` of 60 s or more, the worst case is `2 × 60 s = 2 min`. These are sleeps
 only; each attempt also takes up to `rag.llm.openai.timeout`. One RAG chat issues several
 sequential model calls (intent, optional evaluation / query regeneration, answer), each with

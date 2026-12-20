@@ -141,7 +141,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
      * regeneration, answer), each with its own retry budget, so the default is kept small.
      * Worst-case sleep budget of one call at default settings (base=2000ms, +/-20% jitter, each
      * sleep capped at {@link #getRetryMaxDelayMs()} = 60s): {@code 2 + 4 = 6s} across 2 sleeps
-     * before the 3rd attempt (at most about {@code 7.2s} with jitter). With a {@code Retry-After}
+     * before the 3rd attempt (at most about {@code 6.8s}: the jitter is up to +/-0.4s per sleep, 20% of the base delay). With a {@code Retry-After}
      * hint of 60s or more on every attempt the worst case is {@code 2 * 60s = 2 min}. Raise this
      * property to ride out longer outages, or tune it (or {@code retry.max.delay.ms}) down when
      * tighter latency bounds are required.
