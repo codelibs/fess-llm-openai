@@ -45,6 +45,7 @@ table below, it is not read from `fess_config.properties`. The rest of the RAG c
 | `rag.llm.openai.availability.check.interval` | `60` | Interval (seconds) for checking API availability |
 | `rag.llm.openai.retry.max` | `10` | Maximum HTTP attempts (initial call plus retries) for a retryable status |
 | `rag.llm.openai.retry.base.delay.ms` | `2000` | Base delay for exponential backoff between retries |
+| `rag.llm.openai.retry.max.delay.ms` | `60000` | Hard cap (ms) on any single backoff sleep, bounding both exponential backoff and an honored `Retry-After` so a persistently rate-limited endpoint cannot hold a chat request for minutes per retry. A non-positive value falls back to the default |
 | `rag.llm.openai.max.concurrent.requests` | `5` | Maximum chat requests in flight to the API at once; further requests wait for a permit |
 | `rag.llm.openai.concurrency.wait.timeout` | `30000` | Milliseconds a request waits for a concurrency permit before failing with `Too many concurrent requests` |
 | `rag.llm.openai.stream.include.usage` | `true` | Request `stream_options.include_usage` on streaming calls. Set `false` for backends that reject the field. |

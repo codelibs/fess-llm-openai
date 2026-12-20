@@ -84,9 +84,14 @@ URL-masking note above.
 Retries: HTTP `429`, `500`, `502`, `503`, `504` are retried up to
 `rag.llm.openai.retry.max` times (default `10`) with exponential backoff starting at
 `rag.llm.openai.retry.base.delay.ms` (default `2000`) and ±20% jitter. When the server
-returns `Retry-After` (integer seconds, max `600`), it overrides the computed backoff
+returns `Retry-After` (integer seconds, clamped to `600`), it overrides the computed backoff
 for that attempt — honoring this is OpenAI's official guidance. HTTP-date format on
-`Retry-After` is unsupported and falls back to backoff.
+`Retry-After` is unsupported and falls back to backoff. Each individual sleep, whether
+computed or taken from `Retry-After`, is then capped at `rag.llm.openai.retry.max.delay.ms`
+(default `60000`; a non-positive or unparseable value falls back to the default), in line
+with the 60 s ceiling of the Claude and Ollama LLM clients and of the embedding clients.
+The `600` clamp on `Retry-After` therefore only matters when an operator raises the cap
+above 10 minutes.
 
 `IOException` (connect timeout, socket reset, DNS failure) is **not** retried —
 mirrors the Gemini client; if the request reached the server, retrying may double-bill.
@@ -95,11 +100,12 @@ Streaming retries only the initial connect — once the response body starts flo
 partial-stream errors propagate immediately as `LlmException` so consumers never see
 the same chunk twice.
 
-**Worst-case retry budget:** at default settings (10 attempts, 2 s base) the sum of
-backoff sleeps is `2 + 4 + 8 + … + 512 ≈ 1022 s ≈ 17 min` across the 9 retries before
-the 10th attempt. With every attempt receiving a `Retry-After` (capped at 600 s), the
-worst case approaches `9 × 600 s = 90 min`. Tune `rag.llm.openai.retry.max` down for
-tighter latency bounds.
+**Worst-case retry budget:** at default settings (10 attempts, 2 s base, 60 s per-sleep
+cap) the sum of backoff sleeps is `2 + 4 + 8 + 16 + 32 + 4 × 60 ≈ 302 s ≈ 5 min` across
+the 9 retries before the 10th attempt. With every attempt receiving a `Retry-After` of
+60 s or more, the worst case is `9 × 60 s = 9 min`. These are sleeps only; each attempt
+also takes up to `rag.llm.openai.timeout`. Tune `rag.llm.openai.retry.max` (or
+`retry.max.delay.ms`) down for tighter latency bounds.
 
 ### Streaming usage
 
