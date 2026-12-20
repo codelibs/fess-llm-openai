@@ -4039,7 +4039,7 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
     @Test
     public void test_getRetryMaxAttempts_default() {
         final TestableOpenAiLlmClient bare = new TestableOpenAiLlmClient();
-        assertEquals(10, bare.getRetryMaxAttempts());
+        assertEquals(3, bare.getRetryMaxAttempts());
     }
 
     @Test

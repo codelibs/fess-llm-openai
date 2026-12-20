@@ -82,7 +82,8 @@ spec — keys never appear in the canonical OpenAI URL. For credentialed proxies
 URL-masking note above.
 
 Retries: HTTP `429`, `500`, `502`, `503`, `504` are retried up to
-`rag.llm.openai.retry.max` times (default `10`) with exponential backoff starting at
+`rag.llm.openai.retry.max` attempts (default `3`, like the Claude and Ollama chat clients; a
+value that is not a positive integer falls back to `3`) with exponential backoff starting at
 `rag.llm.openai.retry.base.delay.ms` (default `2000`) and ±20% jitter. When the server
 returns `Retry-After` (integer seconds, clamped to `600`), it overrides the computed backoff
 for that attempt — honoring this is OpenAI's official guidance. HTTP-date format on
@@ -100,12 +101,21 @@ Streaming retries only the initial connect — once the response body starts flo
 partial-stream errors propagate immediately as `LlmException` so consumers never see
 the same chunk twice.
 
-**Worst-case retry budget:** at default settings (10 attempts, 2 s base, 60 s per-sleep
-cap) the sum of backoff sleeps is `2 + 4 + 8 + 16 + 32 + 4 × 60 ≈ 302 s ≈ 5 min` across
-the 9 retries before the 10th attempt. With every attempt receiving a `Retry-After` of
-60 s or more, the worst case is `9 × 60 s = 9 min`. These are sleeps only; each attempt
-also takes up to `rag.llm.openai.timeout`. Tune `rag.llm.openai.retry.max` (or
-`retry.max.delay.ms`) down for tighter latency bounds.
+**Worst-case retry budget:** at default settings (3 attempts, 2 s base, 60 s per-sleep
+cap) the sum of backoff sleeps of one model call is `2 + 4 = 6 s` across the 2 retries
+before the 3rd attempt (at most `7.2 s` with the +20% jitter). With every attempt receiving
+a `Retry-After` of 60 s or more, the worst case is `2 × 60 s = 2 min`. These are sleeps
+only; each attempt also takes up to `rag.llm.openai.timeout`. One RAG chat issues several
+sequential model calls (intent, optional evaluation / query regeneration, answer), each with
+its own budget, so three calls wait at most `3 × 6 s = 18 s` (`3 × 2 min = 6 min` with a
+`Retry-After` on every attempt). The default was `10` up to 15.10.0: at the 60 s cap that is
+`302 s` per call, about `15 min` over three calls (`27 min` with a `Retry-After` on every
+attempt). It was lowered so that a rate-limited chat fails fast enough for the AI summary's
+rate-limit notice to appear before the theme times out. Set
+`rag.llm.openai.retry.max` higher to ride out longer outages, or tune it (or
+`retry.max.delay.ms`) down for tighter latency bounds. The embedding client has its own
+`content_chunker.embedding.openai.retry.max` (default `10`), which this setting does not
+affect.
 
 ### Streaming usage
 
