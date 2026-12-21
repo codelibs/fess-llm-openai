@@ -117,4 +117,80 @@ public class OpenAiLlmClientRetryTest extends UnitFessTestCase {
         }
         assertEquals(2, attempts.get());
     }
+
+    /**
+     * The exponential term {@code base * 2^(attempt-1)} grows without bound; each sleep must be
+     * clamped to {@code getRetryMaxDelayMs()} so a throttled endpoint cannot hold an interactive
+     * chat request for the whole {@code (retry.max - 1)} doubling series. The sleep is observed
+     * through {@link LlmStreamCallback#onRetry}, which receives the exact interval about to be
+     * slept.
+     */
+    @Test
+    public void test_executeWithRetry_capsExponentialBackoffAtMaxDelay() throws Exception {
+        // base=3000ms, attempt 1 => 3000ms +/- 600ms jitter: always far above the 50ms cap, so the
+        // clamp is deterministic.
+        final List<Long> sleeps = runOneRetry(3000L, 50L, -1L);
+        assertEquals(List.of(50L), sleeps);
+    }
+
+    /**
+     * A server-provided {@code Retry-After} overrides the exponential backoff but must not escape
+     * the per-sleep cap: with a persistently throttling endpoint it would otherwise be honored for
+     * every retry.
+     */
+    @Test
+    public void test_executeWithRetry_capsHonoredRetryAfterAtMaxDelay() throws Exception {
+        // Retry-After: 3s = 3000ms (no jitter on this path), capped to the 50ms ceiling.
+        final List<Long> sleeps = runOneRetry(0L, 50L, 3L);
+        assertEquals(List.of(50L), sleeps);
+    }
+
+    /**
+     * Runs a call that fails once with a retryable status and then succeeds, and returns the
+     * sleep intervals reported to the retry callback.
+     *
+     * @param baseDelayMs the exponential base delay.
+     * @param maxDelayMs the per-sleep cap.
+     * @param retryAfterSeconds the {@code Retry-After} hint carried by the failure, or {@code -1}.
+     * @return the reported sleep intervals in milliseconds.
+     */
+    private List<Long> runOneRetry(final long baseDelayMs, final long maxDelayMs, final long retryAfterSeconds) throws Exception {
+        final OpenAiLlmClient client = new OpenAiLlmClient() {
+            @Override
+            protected int getRetryMaxAttempts() {
+                return 2;
+            }
+
+            @Override
+            protected long getRetryBaseDelayMs() {
+                return baseDelayMs;
+            }
+
+            @Override
+            protected long getRetryMaxDelayMs() {
+                return maxDelayMs;
+            }
+        };
+        final List<Long> sleeps = new ArrayList<>();
+        final LlmStreamCallback cb = new LlmStreamCallback() {
+            @Override
+            public void onChunk(final String chunk, final boolean done) {
+                // not used in this test
+            }
+
+            @Override
+            public void onRetry(final String op, final int attempt, final int max, final long sleepMs, final Throwable cause) {
+                sleeps.add(sleepMs);
+            }
+        };
+        final AtomicInteger attempts = new AtomicInteger(0);
+        final String result = client.executeWithRetry("test", () -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new OpenAiRetry.RetryableHttpException(429, "slow down", retryAfterSeconds);
+            }
+            return "ok";
+        }, cb);
+        assertEquals("ok", result);
+        return sleeps;
+    }
 }

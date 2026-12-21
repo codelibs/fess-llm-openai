@@ -136,12 +136,12 @@ public class OpenAiLlmClient extends AbstractLlmClient {
      * Returns the maximum number of attempts (initial + retries) for a single HTTP call.
      * Configured via {@code rag.llm.openai.retry.max} (default {@code 10}).
      *
-     * <p>Worst-case sleep budget at default settings (base=2000ms, +/-20% jitter, no
-     * {@code Retry-After} server hint): {@code 2 + 4 + 8 + ... + 512} approx {@code 1022s}
-     * approx {@code 17 min} across 9 sleeps before the 10th attempt. With
-     * {@code Retry-After} hints honored (each capped at 600s), the worst case approaches
-     * {@code 9 * 600s = 90 min}. Tune down via this property when tighter latency bounds
-     * are required.
+     * <p>Worst-case sleep budget at default settings (base=2000ms, +/-20% jitter, each sleep
+     * capped at {@link #getRetryMaxDelayMs()} = 60s): {@code 2 + 4 + 8 + 16 + 32 + 4 * 60}
+     * approx {@code 302s} approx {@code 5 min} across 9 sleeps before the 10th attempt. With a
+     * {@code Retry-After} hint on every attempt the worst case is {@code 9 * 60s = 9 min}.
+     * Tune down this property (or {@code retry.max.delay.ms}) when tighter latency bounds are
+     * required.
      *
      * @return the maximum number of HTTP attempts (initial call plus retries).
      */
@@ -157,6 +157,24 @@ public class OpenAiLlmClient extends AbstractLlmClient {
      */
     protected long getRetryBaseDelayMs() {
         return Long.parseLong(ComponentUtil.getFessConfig().getOrDefault(getConfigPrefix() + ".retry.base.delay.ms", "2000"));
+    }
+
+    /** Default hard cap on a single backoff sleep, in line with the other LLM and embedding plugins. */
+    static final int DEFAULT_MAX_BACKOFF_MS = 60_000;
+
+    /**
+     * Returns the hard cap in milliseconds on any single backoff sleep. Configured via
+     * {@code rag.llm.openai.retry.max.delay.ms} (default {@code 60000}). A non-positive or
+     * unparseable value falls back to the default, because a cap of {@code 0} would clamp every
+     * sleep to nothing and silently disable backoff.
+     *
+     * <p>The cap bounds both the exponential backoff and an honored {@code Retry-After} hint, so
+     * the worst-case wait of one call is about {@code (retry.max - 1)} times this value.
+     *
+     * @return the per-sleep backoff cap in milliseconds (always {@code > 0}).
+     */
+    protected long getRetryMaxDelayMs() {
+        return getConfigInt("retry.max.delay.ms", DEFAULT_MAX_BACKOFF_MS);
     }
 
     /**
@@ -179,6 +197,9 @@ public class OpenAiLlmClient extends AbstractLlmClient {
      *
      * <p>Backoff is exponential ({@code base * 2^(attempt-1)}) with +/-20% jitter, but a
      * server-provided {@code Retry-After} (in seconds) takes precedence per OpenAI guidance.
+     * Either way each individual sleep is capped at {@link #getRetryMaxDelayMs()}, so a
+     * persistently throttling endpoint cannot hold an interactive chat request for minutes
+     * per retry.
      *
      * @param operation log label (e.g. {@code "chat"}).
      * @param call the HTTP call body.
@@ -202,6 +223,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             throws IOException, ParseException {
         final int maxAttempts = Math.max(1, getRetryMaxAttempts());
         final long baseDelay = Math.max(0L, getRetryBaseDelayMs());
+        final long maxDelay = getRetryMaxDelayMs();
         IOException lastIo = null;
         ParseException lastParse = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -217,7 +239,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                     throw new LlmException("OpenAI API retryable error: " + e.statusCode + " " + e.reason, resolveErrorCode(e.statusCode),
                             e);
                 }
-                sleepBackoff(operation, attempt, maxAttempts, baseDelay, e, callback);
+                sleepBackoff(operation, attempt, maxAttempts, baseDelay, maxDelay, e, callback);
             } catch (final IOException e) {
                 lastIo = e;
                 break;
@@ -236,19 +258,20 @@ public class OpenAiLlmClient extends AbstractLlmClient {
      * Sleeps the computed backoff interval and notifies the supplied callback before
      * the actual sleep. When the {@link OpenAiRetry.RetryableHttpException} carries a non-negative
      * {@code Retry-After} hint (in seconds), it overrides the exponential-backoff +
-     * jitter computation. Restores interrupt status if interrupted. Exceptions thrown
-     * by the callback are swallowed (logged at DEBUG) so retry behavior is never
-     * affected by callback bugs.
+     * jitter computation. Either way the sleep is capped at {@code maxDelay}. Restores
+     * interrupt status if interrupted. Exceptions thrown by the callback are swallowed
+     * (logged at DEBUG) so retry behavior is never affected by callback bugs.
      *
      * @param operation log label.
      * @param attempt 1-based current attempt index.
      * @param maxAttempts total attempts including the first.
      * @param baseDelay base delay in milliseconds (already clamped to {@code >= 0}).
+     * @param maxDelay per-sleep cap in milliseconds (always {@code > 0}).
      * @param cause the {@link OpenAiRetry.RetryableHttpException} that triggered the retry.
      * @param callback optional callback to notify; may be {@code null}.
      * @throws IOException if the sleep is interrupted.
      */
-    private void sleepBackoff(final String operation, final int attempt, final int maxAttempts, final long baseDelay,
+    private void sleepBackoff(final String operation, final int attempt, final int maxAttempts, final long baseDelay, final long maxDelay,
             final OpenAiRetry.RetryableHttpException cause, final LlmStreamCallback callback) throws IOException {
         final long delayMs;
         if (cause.retryAfterSeconds >= 0L) {
@@ -257,7 +280,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             final long jitter = (long) (baseDelay * 0.2 * ThreadLocalRandom.current().nextDouble(-1.0, 1.0));
             delayMs = (long) (baseDelay * Math.pow(2, attempt - 1)) + jitter;
         }
-        final long sleepMs = Math.max(0, delayMs);
+        final long sleepMs = Math.min(maxDelay, Math.max(0L, delayMs));
         logger.info("[LLM:OPENAI] {} retrying. attempt={}/{}, status={}, retryAfter={}s, sleepMs={}", operation, attempt, maxAttempts,
                 cause.statusCode, cause.retryAfterSeconds, sleepMs);
         if (callback != null) {
