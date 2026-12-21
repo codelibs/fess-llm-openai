@@ -134,19 +134,22 @@ public class OpenAiLlmClient extends AbstractLlmClient {
 
     /**
      * Returns the maximum number of attempts (initial + retries) for a single HTTP call.
-     * Configured via {@code rag.llm.openai.retry.max} (default {@code 10}).
+     * Configured via {@code rag.llm.openai.retry.max} (default {@code 3}, like the Claude and
+     * Ollama chat clients). A value that is not a positive integer falls back to the default.
      *
-     * <p>Worst-case sleep budget at default settings (base=2000ms, +/-20% jitter, each sleep
-     * capped at {@link #getRetryMaxDelayMs()} = 60s): {@code 2 + 4 + 8 + 16 + 32 + 4 * 60}
-     * approx {@code 302s} approx {@code 5 min} across 9 sleeps before the 10th attempt. With a
-     * {@code Retry-After} hint on every attempt the worst case is {@code 9 * 60s = 9 min}.
-     * Tune down this property (or {@code retry.max.delay.ms}) when tighter latency bounds are
-     * required.
+     * <p>One chat issues several sequential model calls (intent, optional evaluation or query
+     * regeneration, answer), each with its own retry budget, so the default is kept small.
+     * Worst-case sleep budget of one call at default settings (base=2000ms, +/-20% jitter, each
+     * sleep capped at {@link #getRetryMaxDelayMs()} = 60s): {@code 2 + 4 = 6s} across 2 sleeps
+     * before the 3rd attempt (at most about {@code 6.8s}: the jitter is up to +/-0.4s per sleep, 20% of the base delay). With a {@code Retry-After}
+     * hint of 60s or more on every attempt the worst case is {@code 2 * 60s = 2 min}. Raise this
+     * property to ride out longer outages, or tune it (or {@code retry.max.delay.ms}) down when
+     * tighter latency bounds are required.
      *
      * @return the maximum number of HTTP attempts (initial call plus retries).
      */
     protected int getRetryMaxAttempts() {
-        return getConfigInt("retry.max", 10);
+        return getConfigInt("retry.max", 3);
     }
 
     /**

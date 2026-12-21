@@ -20,7 +20,9 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Pins the real configuration read of {@code rag.llm.openai.retry.max.delay.ms}: the default, a
- * configured value, and the fallback for a value that would disable the cap.
+ * configured value, and the fallback for a value that would disable the cap. Also pins the read of
+ * {@code rag.llm.openai.retry.max}: the default of 3, an explicit override (including a value above
+ * the default), and the fallback for an unusable value.
  *
  * <p>{@link #isUseOneTimeContainer()} is true because a value read through the real FessConfig is
  * memoized for the lifetime of the container; a planted value would otherwise leak into the next
@@ -29,6 +31,8 @@ import org.junit.jupiter.api.Test;
 public class OpenAiLlmClientRetryConfigTest extends UnitFessTestCase {
 
     private static final String KEY = "fess.config.rag.llm.openai.retry.max.delay.ms";
+
+    private static final String RETRY_MAX_KEY = "fess.config.rag.llm.openai.retry.max";
 
     @Override
     protected boolean isUseOneTimeContainer() {
@@ -67,6 +71,50 @@ public class OpenAiLlmClientRetryConfigTest extends UnitFessTestCase {
             return new OpenAiLlmClient().getRetryMaxDelayMs();
         } finally {
             System.clearProperty(KEY);
+        }
+    }
+
+    // ========== rag.llm.openai.retry.max ==========
+
+    @Test
+    public void test_getRetryMaxAttempts_default() {
+        // One chat makes up to three sequential model calls, so the chat client defaults to 3
+        // attempts, like the Claude and Ollama clients (the embedding client keeps its own 10).
+        assertEquals(3, new OpenAiLlmClient().getRetryMaxAttempts());
+    }
+
+    @Test
+    public void test_getRetryMaxAttempts_readsConfiguredValue() {
+        assertEquals(5, readRetryMaxWith("5"));
+    }
+
+    @Test
+    public void test_getRetryMaxAttempts_configuredValueAboveDefaultStillApplies() {
+        // Set back to the 15.10.0 default.
+        assertEquals(10, readRetryMaxWith("10"));
+    }
+
+    @Test
+    public void test_getRetryMaxAttempts_nonNumericFallsBackToDefault() {
+        assertEquals(3, readRetryMaxWith("many"));
+    }
+
+    @Test
+    public void test_getRetryMaxAttempts_zeroFallsBackToDefault() {
+        assertEquals(3, readRetryMaxWith("0"));
+    }
+
+    @Test
+    public void test_getRetryMaxAttempts_negativeFallsBackToDefault() {
+        assertEquals(3, readRetryMaxWith("-1"));
+    }
+
+    private static int readRetryMaxWith(final String value) {
+        System.setProperty(RETRY_MAX_KEY, value);
+        try {
+            return new OpenAiLlmClient().getRetryMaxAttempts();
+        } finally {
+            System.clearProperty(RETRY_MAX_KEY);
         }
     }
 }

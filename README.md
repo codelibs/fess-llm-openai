@@ -43,7 +43,7 @@ table below, it is not read from `fess_config.properties`. The rest of the RAG c
 | `rag.llm.openai.model` | `gpt-6-luna` | Model name (e.g., `gpt-6.1-terra`, `gpt-6.2-sol`). See [Model Support](#model-support). |
 | `rag.llm.openai.timeout` | `120000` | HTTP request timeout in milliseconds |
 | `rag.llm.openai.availability.check.interval` | `60` | Interval (seconds) for checking API availability |
-| `rag.llm.openai.retry.max` | `10` | Maximum HTTP attempts (initial call plus retries) for a retryable status |
+| `rag.llm.openai.retry.max` | `3` | Maximum HTTP attempts (initial call plus retries) for a retryable status. With the defaults one call sleeps about 6 s in total before giving up (2 min at most when every response carries a `Retry-After` of 60 s or more) |
 | `rag.llm.openai.retry.base.delay.ms` | `2000` | Base delay for exponential backoff between retries |
 | `rag.llm.openai.retry.max.delay.ms` | `60000` | Hard cap (ms) on any single backoff sleep, bounding both exponential backoff and an honored `Retry-After` so a persistently rate-limited endpoint cannot hold a chat request for minutes per retry. A non-positive value falls back to the default |
 | `rag.llm.openai.max.concurrent.requests` | `5` | Maximum chat requests in flight to the API at once; further requests wait for a permit |
