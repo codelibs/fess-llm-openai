@@ -36,6 +36,7 @@ import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.embedding.AbstractEmbeddingClient;
 import org.codelibs.fess.embedding.EmbeddingException;
+import org.codelibs.fess.exception.FessSystemException;
 import org.codelibs.fess.openai.util.HttpRequestFactory;
 import org.codelibs.fess.util.CredentialUrlUtil;
 import org.codelibs.fess.openai.util.OpenAiErrorBody;
@@ -938,7 +939,7 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
      * can re-split instead of failing. Never escapes this class: it is either converted into a
      * successful split or rethrown as an {@link EmbeddingException}.
      */
-    static final class BatchTooLargeException extends RuntimeException {
+    static final class BatchTooLargeException extends FessSystemException {
         private static final long serialVersionUID = 1L;
 
         BatchTooLargeException(final String message) {
