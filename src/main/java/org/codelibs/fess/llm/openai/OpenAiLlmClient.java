@@ -236,7 +236,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                 if (attempt == maxAttempts) {
                     logger.warn("[LLM:OPENAI] {} retry exhausted. attempts={}, lastStatus={}, retryAfter={}s", operation, attempt,
                             e.statusCode, e.retryAfterSeconds);
-                    // Preserve the status-driven error code (429 -> rate_limit, 502/503 -> service_unavailable)
+                    // Preserve the status-driven error code (429 -> rate_limit, 5xx -> service_unavailable)
                     // across retry exhaustion; otherwise the outer catch in chat()/streamChat() would degrade
                     // every retryable failure to ERROR_CONNECTION and break downstream classification.
                     throw new LlmException("OpenAI API retryable error: " + e.statusCode + " " + e.reason, resolveErrorCode(e.statusCode),
@@ -301,6 +301,18 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             Thread.currentThread().interrupt();
             throw new IOException("Retry interrupted", ie);
         }
+    }
+
+    /**
+     * Also reports 500 and 504, which this client retries, as {@code service_unavailable}, as the other
+     * LLM plugins do; Fess stops calling an unavailable service for a while.
+     */
+    @Override
+    protected String resolveErrorCode(final int statusCode) {
+        if (statusCode == 500 || statusCode == 504) {
+            return LlmException.ERROR_SERVICE_UNAVAILABLE;
+        }
+        return super.resolveErrorCode(statusCode);
     }
 
     /**
