@@ -18,6 +18,7 @@ package org.codelibs.fess.llm.openai;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
@@ -26,6 +27,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.core5.http.ContentType;
@@ -524,7 +526,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             throw new LlmException("OpenAI API retryable exhausted", LlmException.ERROR_CONNECTION, e);
         } catch (final Exception e) {
             logger.warn("[LLM:OPENAI] Failed to call OpenAI API. url={}, error={}", maskedUrl, e.getMessage(), e);
-            throw new LlmException("Failed to call OpenAI API", LlmException.ERROR_CONNECTION, e);
+            throw new LlmException("Failed to call OpenAI API", transportErrorCode(e), e);
         }
     }
 
@@ -818,7 +820,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             // IllegalArgumentException is an api.url no request can be built from. Other runtime exceptions, such as
             // the one the callback throws when the client disconnected, propagate unchanged.
             logger.warn("[LLM:OPENAI] Failed to stream from OpenAI API. url={}, error={}", maskedUrl, e.getMessage(), e);
-            final LlmException llm = new LlmException("Failed to stream from OpenAI API", LlmException.ERROR_CONNECTION, e);
+            final LlmException llm = new LlmException("Failed to stream from OpenAI API", transportErrorCode(e), e);
             callback.onError(llm);
             throw llm;
         }
@@ -1430,4 +1432,23 @@ public class OpenAiLlmClient extends AbstractLlmClient {
         return getConfigInt("history.assistant.summary.max.chars", 800);
     }
 
+    /**
+     * Returns the error code of a call that failed in transport: {@code timeout} when the failure, or one of
+     * its causes, is a timeout, {@code connection_error} otherwise (DNS, TCP, TLS, dropped connection).
+     *
+     * @param e the failure.
+     * @return the {@link LlmException} error code.
+     */
+    static String transportErrorCode(final Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            // SocketTimeoutException is an InterruptedIOException; HttpClient's connect timeout is listed for clarity
+            if (t instanceof InterruptedIOException || t instanceof ConnectTimeoutException) {
+                return LlmException.ERROR_TIMEOUT;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return LlmException.ERROR_CONNECTION;
+    }
 }
