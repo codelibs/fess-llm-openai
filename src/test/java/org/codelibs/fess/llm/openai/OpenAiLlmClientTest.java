@@ -1351,30 +1351,85 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
     }
 
     @Test
-    public void test_streamChat_callbackRuntimeException_invokesOnError() throws Exception {
-        // A RuntimeException thrown by the consumer's onChunk must surface via onError so
-        // consumers using the SPI's onError contract for cleanup don't silently leak.
+    public void test_streamChat_callbackRuntimeException_propagatesUnchanged() throws Exception {
+        // The callback throws to stop the stream, e.g. when the client disconnected. Wrapping that in an
+        // LlmException would report a cancelled request as a connection error.
         setupClientForMockServer();
         mockServer.enqueue(
                 new MockResponse().setResponseCode(200).addHeader("Content-Type", "text/event-stream").setBody(simpleStreamSseBody()));
-        final java.util.concurrent.atomic.AtomicReference<Throwable> errorRef = new java.util.concurrent.atomic.AtomicReference<>();
+        final IllegalStateException abort = new IllegalStateException("client disconnected");
+        final List<Throwable> errors = new ArrayList<>();
         try {
             client.streamChat(buildSimpleRequest(), new LlmStreamCallback() {
                 @Override
                 public void onChunk(final String content, final boolean done) {
-                    throw new RuntimeException("consumer boom");
+                    throw abort;
                 }
 
                 @Override
                 public void onError(final Throwable t) {
-                    errorRef.set(t);
+                    errors.add(t);
                 }
             });
             fail("expected propagation");
-        } catch (final LlmException expected) {
-            // ok
+        } catch (final IllegalStateException e) {
+            assertSame(abort, e);
         }
-        assertNotNull(errorRef.get(), "onError must fire when callback throws");
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void test_streamChat_abandonedStreamIsNotDrained() throws Exception {
+        // Closing an unfinished entity reads it to its end, so the model would keep generating an answer
+        // nobody reads unless the request is cancelled first.
+        setupClientForMockServer();
+        final StringBuilder body = new StringBuilder();
+        for (int i = 0; i < 200; i++) {
+            body.append("data: {\"choices\":[{\"delta\":{\"content\":\"chunk").append(i).append("\"}}]}\n\n");
+        }
+        body.append("data: [DONE]\n\n");
+        // ~11 KB at 256 bytes per 200 ms: reading it to the end takes about 8 seconds.
+        mockServer.enqueue(new MockResponse().addHeader("Content-Type", "text/event-stream")
+                .setBody(body.toString())
+                .throttleBody(256, 200, java.util.concurrent.TimeUnit.MILLISECONDS));
+        final long start = System.currentTimeMillis();
+        try {
+            client.streamChat(buildSimpleRequest(), (content, done) -> {
+                throw new IllegalStateException("client disconnected");
+            });
+            fail("expected propagation");
+        } catch (final RuntimeException e) {
+            // the type of the exception is covered by the test above
+        }
+        final long elapsed = System.currentTimeMillis() - start;
+        assertTrue("streamChat kept reading the abandoned stream for " + elapsed + "ms", elapsed < 3000);
+        assertEquals(1, mockServer.getRequestCount());
+    }
+
+    @Test
+    public void test_streamChat_droppedStream_connectionError() throws Exception {
+        setupClientForMockServer();
+        mockServer.enqueue(new MockResponse().addHeader("Content-Type", "text/event-stream")
+                .setBody(simpleStreamSseBody())
+                .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY));
+        final List<Throwable> errors = new ArrayList<>();
+        try {
+            client.streamChat(buildSimpleRequest(), new LlmStreamCallback() {
+                @Override
+                public void onChunk(final String content, final boolean done) {
+                    // swallow
+                }
+
+                @Override
+                public void onError(final Throwable t) {
+                    errors.add(t);
+                }
+            });
+            fail("expected LlmException");
+        } catch (final LlmException e) {
+            assertEquals(LlmException.ERROR_CONNECTION, e.getErrorCode());
+        }
+        assertEquals(1, errors.size());
     }
 
     @Test
