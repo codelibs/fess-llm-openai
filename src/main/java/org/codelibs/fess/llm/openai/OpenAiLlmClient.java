@@ -658,11 +658,11 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                     Integer totalTokens = null;
                     String lastModel = null;
                     boolean terminalCallbackSent = false;
+                    boolean streamDone = false;
 
                     try (BufferedReader reader =
                             new BufferedReader(new InputStreamReader(response.getEntity().getContent(), StandardCharsets.UTF_8))) {
                         String line;
-                        boolean streamDone = false;
                         try {
                             while (!streamDone && (line = reader.readLine()) != null) {
                                 if (StringUtil.isBlank(line)) {
@@ -689,6 +689,12 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                                     objectCount++;
                                     if (logger.isDebugEnabled()) {
                                         logger.debug("[LLM:OPENAI] streamObject#{} json={}", objectCount, data);
+                                    }
+                                    // A failure after HTTP 200 can only be reported inside the stream.
+                                    if (jsonNode.hasNonNull("error")) {
+                                        logger.warn("[LLM:OPENAI] Stream error event. id={}, error={}", lastResponseId,
+                                                extractErrorDetails(data));
+                                        throw new LlmException("OpenAI API stream error", resolveStreamErrorCode(jsonNode.get("error")));
                                     }
                                     if (lastResponseId == null && jsonNode.has("id") && !jsonNode.get("id").isNull()) {
                                         lastResponseId = jsonNode.get("id").asText();
@@ -761,6 +767,14 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                         }
                     }
 
+                    // A complete stream has a finish_reason or [DONE]; some compatible servers send only one of them.
+                    if (!streamDone && lastFinishReason == null) {
+                        logger.warn("[LLM:OPENAI] Stream ended without finish_reason or [DONE]. id={}, chunkCount={}, objectCount={}",
+                                lastResponseId, chunkCount, objectCount);
+                        throw new LlmException("OpenAI API stream ended without finish_reason or [DONE]",
+                                LlmException.ERROR_INVALID_RESPONSE);
+                    }
+
                     final long elapsed = System.currentTimeMillis() - startTime;
                     logger.info(
                             "[LLM:OPENAI] Stream completed. chunkCount={}, objectCount={}, firstChunkMs={}, elapsedTime={}ms, "
@@ -808,6 +822,27 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             callback.onError(llm);
             throw llm;
         }
+    }
+
+    /**
+     * Maps the {@code error} object of a mid-stream event to an {@link LlmException} error code.
+     *
+     * @param error the error object.
+     * @return the error code.
+     */
+    private String resolveStreamErrorCode(final JsonNode error) {
+        // OpenAI names the failure; compatible servers and gateways may put the HTTP status into code.
+        final int statusCode = error.path("code").asInt(0);
+        if (statusCode > 0) {
+            return resolveErrorCode(statusCode);
+        }
+        if ("rate_limit_exceeded".equals(error.path("code").asText())) {
+            return LlmException.ERROR_RATE_LIMIT;
+        }
+        if ("server_error".equals(error.path("type").asText())) {
+            return LlmException.ERROR_SERVICE_UNAVAILABLE;
+        }
+        return LlmException.ERROR_UNKNOWN;
     }
 
     /**

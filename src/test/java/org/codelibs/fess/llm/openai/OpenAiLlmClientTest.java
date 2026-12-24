@@ -20,6 +20,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1433,6 +1434,86 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_streamChat_truncatedStream_invalidResponse() throws Exception {
+        // The chunked body ends cleanly, but the server never said that the answer is complete.
+        setupClientForMockServer();
+        mockServer.enqueue(new MockResponse().addHeader("Content-Type", "text/event-stream")
+                .setChunkedBody("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n", 16));
+        final List<String> chunks = new ArrayList<>();
+
+        final LlmException e = streamChatExpectingFailure(chunks);
+
+        assertEquals(LlmException.ERROR_INVALID_RESPONSE, e.getErrorCode());
+        assertEquals(List.of("partial"), chunks);
+    }
+
+    @Test
+    public void test_streamChat_errorEvent_throws() throws Exception {
+        final Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("{\"message\":\"boom\",\"type\":\"server_error\",\"code\":null}", LlmException.ERROR_SERVICE_UNAVAILABLE);
+        expected.put("{\"message\":\"slow down\",\"type\":\"tokens\",\"code\":\"rate_limit_exceeded\"}", LlmException.ERROR_RATE_LIMIT);
+        // Compatible servers and gateways put the HTTP status into code, as a number or as a string.
+        expected.put("{\"message\":\"slow down\",\"code\":429}", LlmException.ERROR_RATE_LIMIT);
+        expected.put("{\"message\":\"overloaded\",\"code\":\"503\"}", LlmException.ERROR_SERVICE_UNAVAILABLE);
+        expected.put("{\"message\":\"boom\",\"type\":\"something_else\"}", LlmException.ERROR_UNKNOWN);
+        setupClientForMockServer();
+        for (final Map.Entry<String, String> entry : expected.entrySet()) {
+            // [DONE] after the error must not turn the failure into a success.
+            mockServer.enqueue(new MockResponse().addHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n" //
+                            + "data: {\"error\":" + entry.getKey() + "}\n\n" + "data: [DONE]\n\n"));
+            final List<String> chunks = new ArrayList<>();
+
+            final LlmException e = streamChatExpectingFailure(chunks);
+
+            assertEquals(entry.getKey(), entry.getValue(), e.getErrorCode());
+            assertEquals(entry.getKey(), List.of("partial"), chunks);
+        }
+    }
+
+    @Test
+    public void test_streamChat_doneWithoutFinishReason_succeeds() throws Exception {
+        setupClientForMockServer();
+        mockServer.enqueue(new MockResponse().addHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"));
+        final List<String> chunks = new ArrayList<>();
+        final AtomicInteger doneCalls = new AtomicInteger();
+
+        client.streamChat(buildSimpleRequest(), (content, done) -> {
+            chunks.add(content);
+            if (done) {
+                doneCalls.incrementAndGet();
+            }
+        });
+
+        assertEquals("ok", String.join("", chunks));
+        assertEquals(1, doneCalls.get());
+    }
+
+    /** Runs streamChat, expecting it to report the same LlmException to the callback and to the caller. */
+    private LlmException streamChatExpectingFailure(final List<String> chunks) {
+        final List<Throwable> errors = new ArrayList<>();
+        try {
+            client.streamChat(buildSimpleRequest(), new LlmStreamCallback() {
+                @Override
+                public void onChunk(final String content, final boolean done) {
+                    assertFalse(done, "a failed stream must not be reported as done");
+                    chunks.add(content);
+                }
+
+                @Override
+                public void onError(final Throwable t) {
+                    errors.add(t);
+                }
+            });
+        } catch (final LlmException e) {
+            assertEquals(List.of(e), errors);
+            return e;
+        }
+        throw new AssertionError("expected LlmException");
+    }
+
+    @Test
     public void test_streamChat_capturesFinalUsageChunk_afterDoneChunk() throws Exception {
         // Verifies the critical fix: usage chunk arrives after the done chunk and must be captured.
         setupClientForMockServer();
@@ -1873,28 +1954,16 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
 
     @Test
     public void test_streamChat_emptyBody() throws IOException {
-        // Empty body with MockWebServer doesn't result in null body
-        // Just verify that no chunks are received
+        // Neither a finish_reason nor [DONE] arrived, so there is no answer to report as complete.
         mockServer.enqueue(new MockResponse().setResponseCode(200).setBody("").addHeader("Content-Type", "text/event-stream"));
 
         setupClientForMockServer();
 
-        final LlmChatRequest request = new LlmChatRequest().addUserMessage("Hello");
         final List<String> chunks = new ArrayList<>();
 
-        client.streamChat(request, new LlmStreamCallback() {
-            @Override
-            public void onChunk(final String content, final boolean done) {
-                chunks.add(content);
-            }
+        final LlmException e = streamChatExpectingFailure(chunks);
 
-            @Override
-            public void onError(final Throwable error) {
-                fail("Unexpected error: " + error.getMessage());
-            }
-        });
-
-        // No chunks should be received for empty body
+        assertEquals(LlmException.ERROR_INVALID_RESPONSE, e.getErrorCode());
         assertEquals(0, chunks.size());
     }
 
