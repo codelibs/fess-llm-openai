@@ -91,6 +91,13 @@ are suppressed for them by default - every capability is independently overridab
 The AI summary (`POST /api/v2/search/summary`) uses the prompt type `searchsummary`
 (`rag.llm.openai.searchsummary.*`); `summary` is the chat's document summarization.
 
+`reasoning.effort` defaults to `low` for `intent`, `evaluation`, `unclear`, `noresults`, `docnotfound`,
+`queryregeneration` and `searchsummary` on models that accept it; the other prompt types use the
+model's own default. For the AI summary this matters because reasoning tokens count against
+`rag.summary.max.tokens` (default `2048`), the limit Fess puts on the whole response.
+A model whose own default is `none` (such as `gpt-5.4`) does reason once `low` is sent; set
+`rag.llm.openai.searchsummary.reasoning.effort=none` to keep its AI summary from reasoning.
+
 There is no prompt-type-less form of these keys: `rag.llm.openai.reasoning.effort` (without a
 `<promptType>` segment) is read by nothing and is silently ignored. It is also not an abbreviation
 of `rag.llm.openai.reasoning.effort.enabled`, which is the `auto`/`true`/`false` capability

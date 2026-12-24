@@ -1232,7 +1232,8 @@ public class OpenAiLlmClient extends AbstractLlmClient {
      * For reasoning models, multiplies the default max tokens to account for
      * internal reasoning token consumption. For models where
      * {@link #supportsReasoningEffort(String)} resolves true, also sets reasoning_effort to
-     * "low" for simple classification tasks.
+     * "low" for simple classification tasks and for the AI summary ({@code searchsummary}), whose
+     * reasoning tokens count against the {@code rag.summary.max.tokens} limit of Fess core.
      *
      * <p>A default temperature this method applied is withdrawn again when
      * {@link #supportsTemperature(String)} resolves false for the model, so that the drop in
@@ -1349,6 +1350,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             case "unclear":
             case "noresults":
             case "queryregeneration":
+            case "searchsummary":
                 request.putExtraParam("reasoning_effort", "low");
                 if (logger.isDebugEnabled()) {
                     logger.debug("[LLM:OPENAI] Applied default reasoning_effort=low. promptType={}", promptType);
