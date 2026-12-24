@@ -18,6 +18,7 @@ package org.codelibs.fess.llm.openai;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
@@ -26,6 +27,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.core5.http.ContentType;
@@ -524,7 +526,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             throw new LlmException("OpenAI API retryable exhausted", LlmException.ERROR_CONNECTION, e);
         } catch (final Exception e) {
             logger.warn("[LLM:OPENAI] Failed to call OpenAI API. url={}, error={}", maskedUrl, e.getMessage(), e);
-            throw new LlmException("Failed to call OpenAI API", LlmException.ERROR_CONNECTION, e);
+            throw new LlmException("Failed to call OpenAI API", transportErrorCode(e), e);
         }
     }
 
@@ -658,97 +660,121 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                     Integer totalTokens = null;
                     String lastModel = null;
                     boolean terminalCallbackSent = false;
+                    boolean streamDone = false;
 
                     try (BufferedReader reader =
                             new BufferedReader(new InputStreamReader(response.getEntity().getContent(), StandardCharsets.UTF_8))) {
                         String line;
-                        boolean streamDone = false;
-                        while (!streamDone && (line = reader.readLine()) != null) {
-                            if (StringUtil.isBlank(line)) {
-                                continue;
-                            }
-                            if (line.charAt(0) == ':') {
-                                continue; // SSE comment
-                            }
-                            if (!line.startsWith(SSE_DATA_PREFIX)) {
-                                continue;
-                            }
-                            final String data = line.substring(SSE_DATA_PREFIX.length()).trim();
-                            if (SSE_DONE_MARKER.equals(data)) {
-                                if (!terminalCallbackSent) {
-                                    callback.onChunk("", true);
-                                    terminalCallbackSent = true;
+                        try {
+                            while (!streamDone && (line = reader.readLine()) != null) {
+                                if (StringUtil.isBlank(line)) {
+                                    continue;
                                 }
-                                streamDone = true;
-                                continue;
-                            }
-
-                            try {
-                                final JsonNode jsonNode = objectMapper.readTree(data);
-                                objectCount++;
-                                if (logger.isDebugEnabled()) {
-                                    logger.debug("[LLM:OPENAI] streamObject#{} json={}", objectCount, data);
+                                if (line.charAt(0) == ':') {
+                                    continue; // SSE comment
                                 }
-                                if (lastResponseId == null && jsonNode.has("id") && !jsonNode.get("id").isNull()) {
-                                    lastResponseId = jsonNode.get("id").asText();
+                                if (!line.startsWith(SSE_DATA_PREFIX)) {
+                                    continue;
                                 }
-                                if (lastSystemFingerprint == null && jsonNode.has("system_fingerprint")
-                                        && !jsonNode.get("system_fingerprint").isNull()) {
-                                    lastSystemFingerprint = jsonNode.get("system_fingerprint").asText();
-                                }
-                                if (jsonNode.hasNonNull("model") && !jsonNode.get("model").asText().isBlank()) {
-                                    lastModel = jsonNode.get("model").asText();
-                                }
-                                if (jsonNode.has("usage") && !jsonNode.get("usage").isNull()) {
-                                    final JsonNode u = jsonNode.get("usage");
-                                    if (u.has("prompt_tokens")) {
-                                        promptTokens = u.get("prompt_tokens").asInt();
-                                    }
-                                    if (u.has("completion_tokens")) {
-                                        completionTokens = u.get("completion_tokens").asInt();
-                                    }
-                                    if (u.has("total_tokens")) {
-                                        totalTokens = u.get("total_tokens").asInt();
-                                    }
-                                    if (u.has("completion_tokens_details") && u.get("completion_tokens_details").has("reasoning_tokens")) {
-                                        reasoningTokens = u.get("completion_tokens_details").get("reasoning_tokens").asInt();
-                                    }
-                                    if (u.has("prompt_tokens_details") && u.get("prompt_tokens_details").has("cached_tokens")) {
-                                        cachedTokens = u.get("prompt_tokens_details").get("cached_tokens").asInt();
-                                    }
-                                }
-                                if (jsonNode.has("choices") && jsonNode.get("choices").isArray() && jsonNode.get("choices").size() > 0) {
-                                    final JsonNode firstChoice = jsonNode.get("choices").get(0);
-                                    final boolean done = firstChoice.has("finish_reason") && !firstChoice.get("finish_reason").isNull();
-                                    if (done) {
-                                        lastFinishReason = firstChoice.get("finish_reason").asText();
-                                    }
-                                    final JsonNode delta = firstChoice.has("delta") ? firstChoice.get("delta") : null;
-                                    if (delta != null && delta.has("refusal") && !delta.get("refusal").isNull()) {
-                                        final String r = delta.get("refusal").asText();
-                                        lastRefusal = (lastRefusal == null) ? r : lastRefusal + r;
-                                    }
-                                    if (delta != null && delta.has("content") && !delta.get("content").isNull()) {
-                                        final String content = delta.get("content").asText();
-                                        callback.onChunk(content, done);
-                                        if (done) {
-                                            terminalCallbackSent = true;
-                                        }
-                                        if (chunkCount == 0) {
-                                            firstChunkTime = System.currentTimeMillis() - startTime;
-                                        }
-                                        chunkCount++;
-                                    } else if (done && !terminalCallbackSent) {
+                                final String data = line.substring(SSE_DATA_PREFIX.length()).trim();
+                                if (SSE_DONE_MARKER.equals(data)) {
+                                    if (!terminalCallbackSent) {
                                         callback.onChunk("", true);
                                         terminalCallbackSent = true;
                                     }
-                                    // Continue reading even after done — usage chunk arrives next.
+                                    streamDone = true;
+                                    continue;
                                 }
-                                // Usage-only chunk has empty choices[]; size>0 guard above keeps callback silent.
-                            } catch (final JacksonException e) {
-                                logger.warn("[LLM:OPENAI] Failed to parse streaming response. line={}", line, e);
+
+                                try {
+                                    final JsonNode jsonNode = objectMapper.readTree(data);
+                                    objectCount++;
+                                    if (logger.isDebugEnabled()) {
+                                        logger.debug("[LLM:OPENAI] streamObject#{} json={}", objectCount, data);
+                                    }
+                                    // A failure after HTTP 200 can only be reported inside the stream.
+                                    if (jsonNode.hasNonNull("error")) {
+                                        logger.warn("[LLM:OPENAI] Stream error event. id={}, error={}", lastResponseId,
+                                                truncateForLog(extractErrorDetails(data)));
+                                        throw new LlmException("OpenAI API stream error", resolveStreamErrorCode(jsonNode.get("error")));
+                                    }
+                                    if (lastResponseId == null && jsonNode.has("id") && !jsonNode.get("id").isNull()) {
+                                        lastResponseId = jsonNode.get("id").asText();
+                                    }
+                                    if (lastSystemFingerprint == null && jsonNode.has("system_fingerprint")
+                                            && !jsonNode.get("system_fingerprint").isNull()) {
+                                        lastSystemFingerprint = jsonNode.get("system_fingerprint").asText();
+                                    }
+                                    if (jsonNode.hasNonNull("model") && !jsonNode.get("model").asText().isBlank()) {
+                                        lastModel = jsonNode.get("model").asText();
+                                    }
+                                    if (jsonNode.has("usage") && !jsonNode.get("usage").isNull()) {
+                                        final JsonNode u = jsonNode.get("usage");
+                                        if (u.has("prompt_tokens")) {
+                                            promptTokens = u.get("prompt_tokens").asInt();
+                                        }
+                                        if (u.has("completion_tokens")) {
+                                            completionTokens = u.get("completion_tokens").asInt();
+                                        }
+                                        if (u.has("total_tokens")) {
+                                            totalTokens = u.get("total_tokens").asInt();
+                                        }
+                                        if (u.has("completion_tokens_details")
+                                                && u.get("completion_tokens_details").has("reasoning_tokens")) {
+                                            reasoningTokens = u.get("completion_tokens_details").get("reasoning_tokens").asInt();
+                                        }
+                                        if (u.has("prompt_tokens_details") && u.get("prompt_tokens_details").has("cached_tokens")) {
+                                            cachedTokens = u.get("prompt_tokens_details").get("cached_tokens").asInt();
+                                        }
+                                    }
+                                    if (jsonNode.has("choices") && jsonNode.get("choices").isArray()
+                                            && jsonNode.get("choices").size() > 0) {
+                                        final JsonNode firstChoice = jsonNode.get("choices").get(0);
+                                        final boolean done = firstChoice.has("finish_reason") && !firstChoice.get("finish_reason").isNull();
+                                        if (done) {
+                                            lastFinishReason = firstChoice.get("finish_reason").asText();
+                                        }
+                                        final JsonNode delta = firstChoice.has("delta") ? firstChoice.get("delta") : null;
+                                        if (delta != null && delta.has("refusal") && !delta.get("refusal").isNull()) {
+                                            final String r = delta.get("refusal").asText();
+                                            lastRefusal = (lastRefusal == null) ? r : lastRefusal + r;
+                                        }
+                                        if (delta != null && delta.has("content") && !delta.get("content").isNull()) {
+                                            final String content = delta.get("content").asText();
+                                            callback.onChunk(content, done);
+                                            if (done) {
+                                                terminalCallbackSent = true;
+                                            }
+                                            if (chunkCount == 0) {
+                                                firstChunkTime = System.currentTimeMillis() - startTime;
+                                            }
+                                            chunkCount++;
+                                        } else if (done && !terminalCallbackSent) {
+                                            callback.onChunk("", true);
+                                            terminalCallbackSent = true;
+                                        }
+                                        // Continue reading even after done — usage chunk arrives next.
+                                    }
+                                    // Usage-only chunk has empty choices[]; size>0 guard above keeps callback silent.
+                                } catch (final JacksonException e) {
+                                    logger.warn("[LLM:OPENAI] Failed to parse streaming response. line={}", line, e);
+                                }
                             }
+                        } catch (final IOException | RuntimeException e) {
+                            // Closing the reader would otherwise read the rest of the answer to its end (HttpCore
+                            // drains an unfinished entity to reuse the connection), so OpenAI would keep generating
+                            // an answer nobody reads.
+                            httpRequest.cancel();
+                            throw e;
                         }
+                    }
+
+                    // A complete stream has a finish_reason or [DONE]; some compatible servers send only one of them.
+                    if (!streamDone && lastFinishReason == null) {
+                        logger.warn("[LLM:OPENAI] Stream ended without finish_reason or [DONE]. id={}, chunkCount={}, objectCount={}",
+                                lastResponseId, chunkCount, objectCount);
+                        throw new LlmException("OpenAI API stream ended without finish_reason or [DONE]",
+                                LlmException.ERROR_INVALID_RESPONSE);
                     }
 
                     final long elapsed = System.currentTimeMillis() - startTime;
@@ -790,14 +816,35 @@ public class OpenAiLlmClient extends AbstractLlmClient {
             final LlmException llm = new LlmException("OpenAI API retryable exhausted", LlmException.ERROR_CONNECTION, e);
             callback.onError(llm);
             throw llm;
-        } catch (final IOException | ParseException | RuntimeException e) {
-            // RuntimeException covers consumer onChunk failures and unexpected JSON / runtime
-            // errors; the callback is always notified before propagating so onError stays symmetric with chat().
+        } catch (final IOException | ParseException | IllegalArgumentException e) {
+            // IllegalArgumentException is an api.url no request can be built from. Other runtime exceptions, such as
+            // the one the callback throws when the client disconnected, propagate unchanged.
             logger.warn("[LLM:OPENAI] Failed to stream from OpenAI API. url={}, error={}", maskedUrl, e.getMessage(), e);
-            final LlmException llm = new LlmException("Failed to stream from OpenAI API", LlmException.ERROR_CONNECTION, e);
+            final LlmException llm = new LlmException("Failed to stream from OpenAI API", transportErrorCode(e), e);
             callback.onError(llm);
             throw llm;
         }
+    }
+
+    /**
+     * Maps the {@code error} object of a mid-stream event to an {@link LlmException} error code.
+     *
+     * @param error the error object.
+     * @return the error code.
+     */
+    private String resolveStreamErrorCode(final JsonNode error) {
+        // OpenAI names the failure; compatible servers and gateways may put the HTTP status into code.
+        final int statusCode = error.path("code").asInt(0);
+        if (statusCode > 0) {
+            return resolveErrorCode(statusCode);
+        }
+        if ("rate_limit_exceeded".equals(error.path("code").asText())) {
+            return LlmException.ERROR_RATE_LIMIT;
+        }
+        if ("server_error".equals(error.path("type").asText())) {
+            return LlmException.ERROR_SERVICE_UNAVAILABLE;
+        }
+        return LlmException.ERROR_UNKNOWN;
     }
 
     /**
@@ -1385,4 +1432,23 @@ public class OpenAiLlmClient extends AbstractLlmClient {
         return getConfigInt("history.assistant.summary.max.chars", 800);
     }
 
+    /**
+     * Returns the error code of a call that failed in transport: {@code timeout} when the failure, or one of
+     * its causes, is a timeout, {@code connection_error} otherwise (DNS, TCP, TLS, dropped connection).
+     *
+     * @param e the failure.
+     * @return the {@link LlmException} error code.
+     */
+    static String transportErrorCode(final Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            // SocketTimeoutException is an InterruptedIOException; HttpClient's connect timeout is listed for clarity
+            if (t instanceof InterruptedIOException || t instanceof ConnectTimeoutException) {
+                return LlmException.ERROR_TIMEOUT;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return LlmException.ERROR_CONNECTION;
+    }
 }
