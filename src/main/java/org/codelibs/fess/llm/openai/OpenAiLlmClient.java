@@ -693,7 +693,7 @@ public class OpenAiLlmClient extends AbstractLlmClient {
                                     // A failure after HTTP 200 can only be reported inside the stream.
                                     if (jsonNode.hasNonNull("error")) {
                                         logger.warn("[LLM:OPENAI] Stream error event. id={}, error={}", lastResponseId,
-                                                extractErrorDetails(data));
+                                                truncateForLog(extractErrorDetails(data)));
                                         throw new LlmException("OpenAI API stream error", resolveStreamErrorCode(jsonNode.get("error")));
                                     }
                                     if (lastResponseId == null && jsonNode.has("id") && !jsonNode.get("id").isNull()) {
