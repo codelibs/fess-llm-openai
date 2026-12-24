@@ -18,6 +18,7 @@ package org.codelibs.fess.openai.util;
 import java.io.IOException;
 
 import org.apache.hc.core5.http.ParseException;
+import org.codelibs.fess.exception.FessSystemException;
 
 /**
  * Shared retry vocabulary for the OpenAI clients in this plugin: which HTTP statuses are worth
@@ -86,7 +87,7 @@ public final class OpenAiRetry {
      * per {@link #isRetryableStatus(int)}. Caught by each client's {@code executeWithRetry}; never
      * escapes the client.
      */
-    public static final class RetryableHttpException extends RuntimeException {
+    public static final class RetryableHttpException extends FessSystemException {
         private static final long serialVersionUID = 1L;
 
         /** The HTTP status code that triggered the retry. */
