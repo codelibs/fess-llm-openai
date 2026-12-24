@@ -797,8 +797,7 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
             assertNotNull(cause);
             assertTrue("expected status code 500 in cause message: " + cause.getMessage(),
                     cause.getMessage() != null && cause.getMessage().contains("500"));
-            // 500 maps to ERROR_UNKNOWN per resolveErrorCode (only 429/401/403/404/408/502/503 have explicit codes).
-            assertEquals(LlmException.ERROR_UNKNOWN, error.getErrorCode());
+            assertEquals(LlmException.ERROR_SERVICE_UNAVAILABLE, error.getErrorCode());
         }
     }
 
@@ -1060,20 +1059,27 @@ public class OpenAiLlmClientTest extends UnitFessTestCase {
     }
 
     @Test
-    public void test_chat_exhaustsRetries_504MapsToUnknown() throws Exception {
-        // 504 is retryable but resolveErrorCode treats it as ERROR_UNKNOWN (only 502/503 map to
-        // SERVICE_UNAVAILABLE per the central mapping in AbstractLlmClient.resolveErrorCode).
+    public void test_exhaustsRetries_500_504_reportServiceUnavailable() throws Exception {
         setupClientForMockServer();
         client.setTestConfig("retry.max", "2");
         client.setTestConfig("retry.base.delay.ms", "10");
-        for (int i = 0; i < 2; i++) {
-            mockServer.enqueue(new MockResponse().setResponseCode(504).setBody("{}"));
-        }
-        try {
-            client.chat(buildSimpleRequest());
-            fail("expected LlmException after retry exhaustion");
-        } catch (final LlmException expected) {
-            assertEquals(LlmException.ERROR_UNKNOWN, expected.getErrorCode());
+        for (final int status : new int[] { 500, 504 }) {
+            // two attempts of chat() and two of streamChat()
+            for (int i = 0; i < 4; i++) {
+                mockServer.enqueue(new MockResponse().setResponseCode(status).setBody("{}"));
+            }
+            try {
+                client.chat(buildSimpleRequest());
+                fail("expected LlmException after retry exhaustion");
+            } catch (final LlmException expected) {
+                assertEquals("chat " + status, LlmException.ERROR_SERVICE_UNAVAILABLE, expected.getErrorCode());
+            }
+            try {
+                client.streamChat(buildSimpleRequest(), (content, done) -> fail("no chunk expected"));
+                fail("expected LlmException after retry exhaustion");
+            } catch (final LlmException expected) {
+                assertEquals("streamChat " + status, LlmException.ERROR_SERVICE_UNAVAILABLE, expected.getErrorCode());
+            }
         }
     }
 
