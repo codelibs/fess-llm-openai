@@ -36,6 +36,7 @@ import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.embedding.AbstractEmbeddingClient;
 import org.codelibs.fess.embedding.EmbeddingException;
+import org.codelibs.fess.embedding.RetryableEmbeddingException;
 import org.codelibs.fess.exception.FessSystemException;
 import org.codelibs.fess.openai.util.HttpRequestFactory;
 import org.codelibs.fess.util.CredentialUrlUtil;
@@ -566,7 +567,9 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
      *
      * @param texts the sub-batch of texts to embed, in order
      * @return the list of vectors, one per input text, in the same order
-     * @throws EmbeddingException if the provider call fails or returns an unusable response
+     * @throws RetryableEmbeddingException if the provider could not be reached, kept failing with a retryable status,
+     *         or rejected the caller or the model (see {@link #isProviderRejection(int)})
+     * @throws EmbeddingException if the provider call otherwise fails or returns an unusable response
      */
     private List<float[]> callEmbedApi(final List<String> texts) {
         final String apiUrl = getApiUrl();
@@ -617,8 +620,12 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
                             throw new BatchTooLargeException(statusCode + " " + response.getReasonPhrase()
                                     + (errorDetails.isEmpty() ? "" : " (" + errorDetails + ")"));
                         }
-                        throw new EmbeddingException("OpenAI API error: " + statusCode + " " + response.getReasonPhrase()
-                                + (errorDetails.isEmpty() ? "" : " (" + errorDetails + ")"));
+                        final String message = "OpenAI API error: " + statusCode + " " + response.getReasonPhrase()
+                                + (errorDetails.isEmpty() ? "" : " (" + errorDetails + ")");
+                        if (isProviderRejection(statusCode)) {
+                            throw new RetryableEmbeddingException(message);
+                        }
+                        throw new EmbeddingException(message);
                     }
                     final String responseBody = response.getEntity() != null ? EntityUtils.toString(response.getEntity()) : "";
                     final List<float[]> vectors = parseEmbedResponse(responseBody, texts.size());
@@ -633,6 +640,11 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
             throw e;
         } catch (final Exception e) {
             logger.warn("[Embedding:OPENAI] Failed to call OpenAI embed API. url={}, error={}", maskedUrl, e.getMessage(), e);
+            // An I/O failure (refused, closed without a response, timed out, retries exhausted) says nothing
+            // about the texts, so the chunk job must leave the documents pending.
+            if (e instanceof IOException) {
+                throw new RetryableEmbeddingException("Failed to call OpenAI embed API", e);
+            }
             throw new EmbeddingException("Failed to call OpenAI embed API", e);
         }
     }
@@ -911,6 +923,19 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
     }
 
     /**
+     * Whether a status rejects the caller or the model rather than the texts: a missing or revoked key
+     * ({@code 401}), no access to the model ({@code 403}), or an unknown model or path ({@code 404}).
+     * The same texts can be embedded once the configuration is fixed, so it is not a document failure.
+     * It is not retried here: another attempt gets the same answer.
+     *
+     * @param statusCode the HTTP status of the failed call.
+     * @return true when the failure lies with the provider or its configuration.
+     */
+    private static boolean isProviderRejection(final int statusCode) {
+        return statusCode == 401 || statusCode == 403 || statusCode == 404;
+    }
+
+    /**
      * Matches the {@code 400} OpenAI returns when a request carries more tokens than
      * {@code /v1/embeddings} accepts across all its inputs - observed as
      * {@code Invalid 'input': maximum request size is 300000 tokens per request.}
@@ -978,7 +1003,7 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
                 if (attempt == maxAttempts) {
                     logger.warn("[Embedding:OPENAI] {} retry exhausted. attempts={}, lastStatus={}, retryAfter={}s", operation, attempt,
                             e.statusCode, e.retryAfterSeconds);
-                    throw new EmbeddingException("OpenAI API retryable error: " + e.statusCode + " " + e.reason, e);
+                    throw new RetryableEmbeddingException("OpenAI API retryable error: " + e.statusCode + " " + e.reason, e);
                 }
                 sleepBackoff(operation, attempt, maxAttempts, baseDelay, maxDelay, e);
             }

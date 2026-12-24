@@ -18,7 +18,7 @@ package org.codelibs.fess.embedding.openai;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.codelibs.fess.embedding.EmbeddingException;
+import org.codelibs.fess.embedding.RetryableEmbeddingException;
 import org.codelibs.fess.openai.util.OpenAiRetry;
 import org.codelibs.fess.unit.UnitFessTestCase;
 import org.junit.jupiter.api.Test;
@@ -57,7 +57,7 @@ public class OpenAiEmbeddingClientRetryTest extends UnitFessTestCase {
 
     /**
      * Verifies that a retryable HTTP status is retried up to {@code getRetryMaxAttempts()}
-     * times and that exhaustion surfaces as {@link EmbeddingException}. Mirrors
+     * times and that exhaustion surfaces as {@link RetryableEmbeddingException}. Mirrors
      * {@code OpenAiLlmClientRetryTest}'s exhaustion coverage for the ported retry engine.
      */
     @Test
@@ -70,8 +70,8 @@ public class OpenAiEmbeddingClientRetryTest extends UnitFessTestCase {
                 attempts.incrementAndGet();
                 throw new OpenAiRetry.RetryableHttpException(500, "boom", -1L);
             });
-            fail("expected EmbeddingException after retries are exhausted");
-        } catch (final EmbeddingException expected) {
+            fail("expected RetryableEmbeddingException after retries are exhausted");
+        } catch (final RetryableEmbeddingException expected) {
             assertTrue("message should mention retryable error: " + expected.getMessage(), expected.getMessage().contains("retryable"));
         }
         assertEquals("HTTP call should run exactly maxAttempts times", 3, attempts.get());
