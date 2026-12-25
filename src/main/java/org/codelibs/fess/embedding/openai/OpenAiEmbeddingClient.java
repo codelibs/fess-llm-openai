@@ -924,15 +924,15 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
 
     /**
      * Whether a status rejects the caller or the model rather than the texts: a missing or revoked key
-     * ({@code 401}), no access to the model ({@code 403}), or an unknown model or path ({@code 404}).
-     * The same texts can be embedded once the configuration is fixed, so it is not a document failure.
-     * It is not retried here: another attempt gets the same answer.
+     * ({@code 401}), an empty balance ({@code 402}), no access to the model ({@code 403}), or an unknown
+     * model or path ({@code 404}). The same texts can be embedded once that is fixed, so it is not a
+     * document failure. It is not retried here: another attempt gets the same answer.
      *
      * @param statusCode the HTTP status of the failed call.
      * @return true when the failure lies with the provider or its configuration.
      */
     private static boolean isProviderRejection(final int statusCode) {
-        return statusCode == 401 || statusCode == 403 || statusCode == 404;
+        return statusCode == 401 || statusCode == 402 || statusCode == 403 || statusCode == 404;
     }
 
     /**
