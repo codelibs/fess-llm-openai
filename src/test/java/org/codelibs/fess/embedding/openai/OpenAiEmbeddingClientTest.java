@@ -417,7 +417,7 @@ public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
     public void test_embedDocuments_rejectedCallerOrModelIsRetryable() throws Exception {
         setupClientForMockServer();
 
-        for (final int status : new int[] { 401, 403, 404 }) {
+        for (final int status : new int[] { 401, 402, 403, 404 }) {
             mockServer.enqueue(new MockResponse().setResponseCode(status));
             try {
                 client.embedDocuments(List.of("chunk"));
@@ -426,7 +426,7 @@ public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
                 assertTrue(e.getMessage().contains(String.valueOf(status)), e.getMessage());
             }
         }
-        assertEquals("a rejection is not retried", 3, mockServer.getRequestCount());
+        assertEquals("a rejection is not retried", 4, mockServer.getRequestCount());
     }
 
     @Test
