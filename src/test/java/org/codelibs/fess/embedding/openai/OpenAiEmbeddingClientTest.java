@@ -576,6 +576,37 @@ public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_embedDocuments_honorsConfiguredBatchSize() throws Exception {
+        mockServer.enqueue(new MockResponse().setBody(buildEmbedResponse(10, 0)).addHeader("Content-Type", "application/json"));
+        mockServer.enqueue(new MockResponse().setBody(buildEmbedResponse(10, 10)).addHeader("Content-Type", "application/json"));
+        mockServer.enqueue(new MockResponse().setBody(buildEmbedResponse(5, 20)).addHeader("Content-Type", "application/json"));
+        client.setTestConfig("content_chunker.embedding.openai.batch.size", "10");
+        setupClientForMockServer();
+
+        final List<String> texts = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            texts.add("t" + i);
+        }
+        final List<float[]> result = client.embedDocuments(texts);
+
+        assertEquals(25, result.size());
+        assertEquals(3, mockServer.getRequestCount());
+        assertEquals(10, countInputs(mockServer.takeRequest()));
+        assertEquals(10, countInputs(mockServer.takeRequest()));
+        assertEquals(5, countInputs(mockServer.takeRequest()));
+    }
+
+    @Test
+    public void test_getBatchSize_outOfRangeFallsBackToDefault() {
+        for (final String value : new String[] { "0", "-1", "2049" }) {
+            client.setTestConfig("content_chunker.embedding.openai.batch.size", value);
+            assertEquals(2048, client.getBatchSize());
+        }
+        client.setTestConfig("content_chunker.embedding.openai.batch.size", "2048");
+        assertEquals(2048, client.getBatchSize());
+    }
+
+    @Test
     public void test_embedDocuments_splitsBatchExceedingTokenBudget() throws Exception {
         // Only 3 texts (far under the 2048-item cap), but each is 160,000 CJK characters. CJK
         // tokenizes at ~1 token/char, so each text alone is ~160,000 estimated tokens and any
@@ -1434,6 +1465,12 @@ public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
         @Override
         protected String getConfigString(final String keySuffix, final String defaultValue) {
             return testConfig.getOrDefault(getConfigPrefix() + "." + keySuffix, defaultValue);
+        }
+
+        @Override
+        protected int getConfigInt(final String keySuffix, final int defaultValue) {
+            final String value = testConfig.get(getConfigPrefix() + "." + keySuffix);
+            return value != null ? Integer.parseInt(value) : defaultValue;
         }
 
         void setTestApiKey(final String apiKey) {

@@ -122,6 +122,12 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
     private static final String CONFIG_RETRY_MAX_DELAY_MS = "retry.max.delay.ms";
 
     /**
+     * Config key suffix (under {@link #getConfigPrefix()}) for the number of inputs per request.
+     * See {@link #getBatchSize()}.
+     */
+    private static final String CONFIG_BATCH_SIZE = "batch.size";
+
+    /**
      * OpenAI's documented maximum number of inputs in a single {@code /v1/embeddings}
      * request array. A request exceeding this is rejected with a non-retryable {@code 400},
      * so the input list is split into sub-batches of at most this many items.
@@ -409,9 +415,10 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
             return Collections.emptyList();
         }
         final List<float[]> vectors = new ArrayList<>(texts.size());
+        final int batchSize = getBatchSize();
         int start = 0;
         while (start < texts.size()) {
-            final int end = nextBatchEnd(texts, start);
+            final int end = nextBatchEnd(texts, start, batchSize);
             // subList is a view; callEmbedApi only reads it. Any sub-batch failure throws out of
             // this loop, so partially-accumulated vectors are discarded (all-or-nothing).
             vectors.addAll(embedSubBatch(texts, start, end));
@@ -464,23 +471,24 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
 
     /**
      * Computes the exclusive end index of the sub-batch beginning at {@code start}, growing it
-     * while it stays within both {@link #MAX_BATCH_ITEMS} and {@link #BATCH_TOKEN_BUDGET}. The
+     * while it stays within both {@code batchSize} and {@link #BATCH_TOKEN_BUDGET}. The
      * item at {@code start} is always included even if it alone exceeds a limit, so the batch is
      * never empty and partitioning always terminates (an over-limit lone text is sent as its own
      * sub-batch, which is the most this list-level split can do about it).
      *
      * @param texts the full input list
      * @param start the inclusive start index of this sub-batch
+     * @param batchSize the maximum number of inputs in one sub-batch
      * @return the exclusive end index ({@code > start})
      */
-    private static int nextBatchEnd(final List<String> texts, final int start) {
+    private static int nextBatchEnd(final List<String> texts, final int start, final int batchSize) {
         final int size = texts.size();
         long tokenSum = estimateTokens(texts.get(start));
         int end = start + 1;
         while (end < size) {
             final int currentItems = end - start;
             final long candidateTokens = tokenSum + estimateTokens(texts.get(end));
-            if (currentItems >= MAX_BATCH_ITEMS || candidateTokens > BATCH_TOKEN_BUDGET) {
+            if (currentItems >= batchSize || candidateTokens > BATCH_TOKEN_BUDGET) {
                 break;
             }
             tokenSum = candidateTokens;
@@ -842,6 +850,22 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
      */
     protected String getModel() {
         return getConfigString(CONFIG_MODEL, "text-embedding-3-small");
+    }
+
+    /**
+     * Returns the maximum number of inputs sent in one request. An OpenAI-compatible endpoint
+     * may accept far fewer than OpenAI itself and reject a larger array with a {@code 400}.
+     *
+     * @return the configured value, or {@link #MAX_BATCH_ITEMS} when it is unset or out of range
+     */
+    protected int getBatchSize() {
+        final int size = getConfigInt(CONFIG_BATCH_SIZE, MAX_BATCH_ITEMS);
+        if (size > 0 && size <= MAX_BATCH_ITEMS) {
+            return size;
+        }
+        logger.warn("[Embedding:OPENAI] {}.{} must be between 1 and {}: {}. Using {}.", getConfigPrefix(), CONFIG_BATCH_SIZE,
+                MAX_BATCH_ITEMS, size, MAX_BATCH_ITEMS);
+        return MAX_BATCH_ITEMS;
     }
 
     @Override
