@@ -123,6 +123,7 @@ takes effect immediately:
 | `content_chunker.embedding.openai.api.key` | - | OpenAI API key (required) |
 | `content_chunker.embedding.openai.api.url` | `https://api.openai.com/v1` | OpenAI API endpoint URL |
 | `content_chunker.embedding.openai.model` | `text-embedding-3-small` | Embedding model name. Only the `text-embedding-3-*` family sends the `dimensions` truncation parameter. |
+| `content_chunker.embedding.openai.batch.size` | `2048` | Maximum number of inputs in one request (1 to 2048). Lower it for an OpenAI-compatible endpoint that accepts fewer: Alibaba Cloud DashScope `text-embedding-v4`, for example, accepts 10, and with the default a document with more chunks than that fails |
 | `content_chunker.embedding.openai.dimensions.enabled` | `auto` | Whether to send the `dimensions` truncation parameter. `auto` infers it from the model name (`text-embedding-3-*` only); `true` / `false` force it on or off. Needed on Azure OpenAI, where `model` is the operator-chosen deployment name rather than an OpenAI model id, so the name-based inference does not apply. |
 | `content_chunker.embedding.openai.timeout` | `120000` | HTTP request timeout in milliseconds |
 | `content_chunker.embedding.openai.availability.check.interval` | `60` | Interval (seconds) for checking API availability |
