@@ -46,6 +46,10 @@ import okhttp3.mockwebserver.SocketPolicy;
 
 public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
 
+    private static final String MISTRAL_TOKEN_LIMIT_BODY =
+            "{\"object\":\"error\",\"message\":\"Too many tokens overall, split into more batches.\","
+                    + "\"type\":\"invalid_request_prompt\",\"code\":\"3210\"}";
+
     /** The real config key read by the production (non-overridden) {@link OpenAiEmbeddingClient#getDimension()}. */
     private static final String DIMENSION_CONFIG_KEY = "content_chunker.embedding.dimension";
 
@@ -659,6 +663,8 @@ public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
         // The per-request total is the one 400 a smaller batch can fix.
         assertTrue(OpenAiEmbeddingClient.isRequestTokenLimitError(400, "type=invalid_request_error,code=null,param=null,"
                 + "message=Invalid 'input': maximum request size is 300000 tokens per request."));
+        // Mistral reports the same limit without an error envelope, so the raw body is matched.
+        assertTrue(OpenAiEmbeddingClient.isRequestTokenLimitError(400, MISTRAL_TOKEN_LIMIT_BODY));
         // The per-input ceiling is NOT splittable -- a single input is already indivisible, so
         // matching it would spend log2(n) doomed requests before failing anyway.
         assertFalse(OpenAiEmbeddingClient.isRequestTokenLimitError(400,
@@ -696,6 +702,23 @@ public class OpenAiEmbeddingClientTest extends UnitFessTestCase {
         for (int i = 0; i < 4; i++) {
             assertEquals("split must preserve input order at " + i, (float) i, result.get(i)[0]);
         }
+    }
+
+    @Test
+    public void test_embedDocuments_halvesAndRetriesOnMistralTokenLimit() throws Exception {
+        mockServer.enqueue(new MockResponse().setResponseCode(400).setBody(MISTRAL_TOKEN_LIMIT_BODY));
+        mockServer.enqueue(new MockResponse().setBody(buildEmbedResponse(2, 0)).addHeader("Content-Type", "application/json"));
+        mockServer.enqueue(new MockResponse().setBody(buildEmbedResponse(2, 2)).addHeader("Content-Type", "application/json"));
+        setupClientForMockServer();
+        client.setTestRetryBaseDelayMs(0L);
+
+        final List<float[]> result = client.embedDocuments(List.of("a", "b", "c", "d"));
+
+        assertEquals(4, result.size());
+        assertEquals("one rejected call plus the two halves", 3, mockServer.getRequestCount());
+        assertEquals(4, countInputs(mockServer.takeRequest()));
+        assertEquals(2, countInputs(mockServer.takeRequest()));
+        assertEquals(2, countInputs(mockServer.takeRequest()));
     }
 
     @Test
