@@ -960,9 +960,10 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
     }
 
     /**
-     * Matches the {@code 400} OpenAI returns when a request carries more tokens than
+     * Matches the {@code 400} returned when a request carries more tokens than
      * {@code /v1/embeddings} accepts across all its inputs - observed as
-     * {@code Invalid 'input': maximum request size is 300000 tokens per request.}
+     * {@code Invalid 'input': maximum request size is 300000 tokens per request.} from OpenAI and
+     * {@code Too many tokens overall, split into more batches.} from Mistral.
      *
      * <p>Deliberately narrow. This is the one {@code 400} that sending fewer inputs can fix, so
      * it must not match the sibling per-input limit
@@ -980,7 +981,7 @@ public class OpenAiEmbeddingClient extends AbstractEmbeddingClient {
             return false;
         }
         final String lower = errorDetails.toLowerCase(Locale.ROOT);
-        return lower.contains("maximum request size") && lower.contains("token");
+        return lower.contains("maximum request size") && lower.contains("token") || lower.contains("too many tokens overall");
     }
 
     /**
